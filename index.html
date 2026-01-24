@@ -101,6 +101,8 @@
 
   // ■ 어둠 세기/빛 반경(가시성 강화)
   const DARK = { ambient: 0.55, radius: 130 }; // 0.55로 낮춤, 반경 130으로 확대
+  const SKY = { haze: 0.18 };
+  const CAMERA = { shake: 0, bob: 0 };
 
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
@@ -196,6 +198,13 @@
 
   // -------- Entities ----------
   const enemies = [], items = [], effects = [], projectiles = [];
+  const particles = [];
+  const clouds = Array.from({length: 9}, (_,i)=>({
+    x: i*60 + 20, y: 18 + (i%3)*10, w: 34 + (i%3)*8, h: 12 + (i%2)*6, s: 0.15 + (i%4)*0.04
+  }));
+  const mountains = Array.from({length: 6}, (_,i)=>({
+    x: i*80, w: 90, h: 60 + (i%3)*12
+  }));
   const aabb = (a,b)=> a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
 
   function rectTileCollision(r){
@@ -238,7 +247,7 @@
     player.onGround=false; player.holdJump=0; player.inv=0; player.dead=false; player.win=false;
     player.dir=1; player.animTick=0; player.shootCD=0;
     cameraX=0; timeLeft=400;
-    enemies.length=0; items.length=0; effects.length=0; projectiles.length=0;
+    enemies.length=0; items.length=0; effects.length=0; projectiles.length=0; particles.length=0;
     spawnInitialEnemies();
     if(flag){ flag.y = flag.topY; flag.sliding=false; }
   }
@@ -248,6 +257,15 @@
   function spawnShroom(x,y){ items.push({type:'shroom',x,y,w:12,h:12,vx:0.6,vy:0,dead:false}); }
   function spawnCoinPop(x,y){ effects.push({type:'coinpop',x,y,t:30}); }
   function spawnText(x,y,txt){ effects.push({type:'text',x,y,t:45,s:txt}); }
+  function spawnDust(x,y){
+    for(let i=0;i<6;i++) particles.push({
+      x:x + (Math.random()*8-4), y:y + (Math.random()*3),
+      vx:(Math.random()*0.8-0.4), vy:-0.6-Math.random()*0.6, t:20+Math.random()*10
+    });
+  }
+  function spawnSparkle(x,y){
+    particles.push({x,y,vx:0,vy:-0.3,t:28,glow:true});
+  }
 
   // -------- Input --------
   const keys={};
@@ -274,15 +292,48 @@
   let theme = 'overworld'; // overworld | dark
 
   // -------- Rendering helpers --------
-  function clearSky(){
+  function drawBackground(){
     if(theme==='dark'){
-      ctx.fillStyle='#1b1f33'; // 살짝 더 밝은 바탕
+      ctx.fillStyle='#1b1f33';
       ctx.fillRect(0,0,VIEW_W,VIEW_H);
+      ctx.fillStyle='rgba(255,255,255,0.1)';
+      for(let i=0;i<35;i++){
+        const sx=(i*37 + frame*0.3)%VIEW_W;
+        const sy=(i*53)%VIEW_H;
+        ctx.fillRect(sx, sy, 1, 1);
+      }
     } else {
-      const g=ctx.createLinearGradient(0,0,0,VIEW_H); g.addColorStop(0,'#8ec0ff'); g.addColorStop(1,'#5c94fc');
+      const g=ctx.createLinearGradient(0,0,0,VIEW_H);
+      g.addColorStop(0,'#9ed2ff'); g.addColorStop(1,'#5c94fc');
       ctx.fillStyle=g; ctx.fillRect(0,0,VIEW_W,VIEW_H);
+
+      // Mountains (parallax)
+      ctx.fillStyle='#6c8fbf';
+      for(const m of mountains){
+        const mx = (m.x - cameraX*0.2) % (W*TILE);
+        const drawX = (mx< -m.w ? mx + W*TILE : mx);
+        ctx.beginPath();
+        ctx.moveTo(drawX, VIEW_H-32);
+        ctx.lineTo(drawX + m.w/2, VIEW_H-32 - m.h);
+        ctx.lineTo(drawX + m.w, VIEW_H-32);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Clouds (parallax)
+      ctx.fillStyle='rgba(255,255,255,0.85)';
+      for(const c of clouds){
+        const cx = (c.x - cameraX*0.35) % (W*TILE);
+        const dx = (cx< -c.w ? cx + W*TILE : cx);
+        ctx.beginPath();
+        ctx.ellipse(dx, c.y, c.w*0.5, c.h*0.5, 0, 0, Math.PI*2);
+        ctx.ellipse(dx+10, c.y-3, c.w*0.35, c.h*0.35, 0, 0, Math.PI*2);
+        ctx.ellipse(dx-10, c.y-2, c.w*0.3, c.h*0.3, 0, 0, Math.PI*2);
+        ctx.fill();
+      }
     }
   }
+  function clearSky(){ drawBackground(); }
   function drawRect(x,y,w,h,c){ ctx.fillStyle=c; ctx.fillRect(Math.floor(x),Math.floor(y),Math.floor(w),Math.floor(h)); }
   function drawTile(tx,ty,t){
     const x=tx*TILE, y=ty*TILE;
@@ -361,6 +412,7 @@
     ctx.fillStyle='#8e5d2d'; ctx.fillRect(Math.floor(g.x),Math.floor(g.y+4),g.w,g.h-4);
     ctx.fillStyle='#3b2f2f'; ctx.fillRect(Math.floor(g.x+2),Math.floor(g.y+g.h-2),4,2); ctx.fillRect(Math.floor(g.x+g.w-6),Math.floor(g.y+g.h-2),4,2);
     ctx.fillStyle='#000'; ctx.fillRect(Math.floor(g.x+4),Math.floor(g.y+6),2,3); ctx.fillRect(Math.floor(g.x+8),Math.floor(g.y+6),2,3);
+    ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.fillRect(Math.floor(g.x+2),Math.floor(g.y+g.h-1),g.w-4,2);
   }
   function drawShroom(m){
     ctx.fillStyle='#ff3b3b'; ctx.fillRect(Math.floor(m.x),Math.floor(m.y),m.w,8);
@@ -418,7 +470,10 @@
     }
 
     const pressingJump=keys['KeyZ'];
-    if(pressingJump && player.onGround){ player.vy=JUMP_V; player.onGround=false; player.holdJump=JUMP_HOLD; }
+    if(pressingJump && player.onGround){
+      player.vy=JUMP_V; player.onGround=false; player.holdJump=JUMP_HOLD;
+      spawnDust(player.x+player.w/2, player.y+player.h-2);
+    }
     if(pressingJump && player.holdJump>0 && player.vy<0){ player.vy += GRAVITY*0.22; player.holdJump--; } else { player.holdJump=0; }
 
     // 파이프 워프 시도(↓)
@@ -436,7 +491,12 @@
     const rect={x:player.x,y:player.y,w:player.w,h:player.h};
     rect.x+=player.vx; let col=rectTileCollision(rect); if(col.hitLeft||col.hitRight) player.vx=0;
     rect.y+=player.vy; col=rectTileCollision(rect);
-    if(col.hitBottom){ player.vy=0; player.onGround=true; } else if(col.hitTop){ player.vy=0; if(col.hitTile) handleBlockHit(col.hitTile.tx,col.hitTile.ty); } else player.onGround=false;
+    if(col.hitBottom){
+      if(!player.onGround && player.vy>2) CAMERA.shake = Math.min(6, CAMERA.shake + 2);
+      player.vy=0; player.onGround=true;
+    } else if(col.hitTop){
+      player.vy=0; if(col.hitTile) handleBlockHit(col.hitTile.tx,col.hitTile.ty);
+    } else player.onGround=false;
 
     player.x=rect.x; player.y=rect.y;
 
@@ -499,7 +559,11 @@
         const pr={x:player.x,y:player.y,w:player.w,h:player.h}, er={x:g.x,y:g.y,w:g.w,h:g.h};
         if(aabb(pr,er)){
           const fromAbove=(player.vy>0) && (player.y + player.h - g.y) < 10;
-          if(fromAbove){ g.dead=true; player.vy=-5; player.onGround=false; player.score+=100; player.cash+=2; spawnText(g.x,g.y-8,'100'); }
+          if(fromAbove){
+            g.dead=true; player.vy=-5; player.onGround=false; player.score+=100; player.cash+=2; spawnText(g.x,g.y-8,'100');
+            spawnDust(g.x+g.w/2, g.y+g.h-2);
+            CAMERA.shake = Math.min(8, CAMERA.shake + 3);
+          }
           else killPlayer();
         }
       }
@@ -521,6 +585,7 @@
           player.shroomChain = Math.min(player.shroomChain+1, 2);
           if(player.shroomChain>=2){ player.fire=true; }
           player.score+=1000; player.cash+=5; spawnText(m.x,m.y-8,'1000'); m.dead=true;
+          spawnSparkle(m.x+m.w/2, m.y);
         }
       }
     }
@@ -559,11 +624,23 @@
     for(const e of effects){ e.t--; }
     for(let i=effects.length-1;i>=0;i--) if(effects[i].t<=0) effects.splice(i,1);
   }
+  function updateParticles(){
+    for(const p of particles){ p.t--; p.x+=p.vx; p.y+=p.vy; p.vy+=0.05; }
+    for(let i=particles.length-1;i>=0;i--) if(particles[i].t<=0) particles.splice(i,1);
+  }
 
   // -------- Camera + HUD --------
   function updateCamera(){
     const target=player.x + player.w/2 - VIEW_W*0.45;
     cameraX = Math.max(cameraX, Math.max(0, Math.min(target, (W*TILE)-VIEW_W)));
+    if(CAMERA.shake>0) CAMERA.shake *= 0.85;
+    CAMERA.bob = Math.sin(frame/12) * (player.onGround ? 0.4 : 0.15);
+    if(theme==='overworld'){
+      for(const c of clouds){
+        c.x += c.s;
+        if(c.x > W*TILE + 60) c.x = -60;
+      }
+    }
   }
   function updateHUD(){
     const worldLabel = `1-${level+1}${inSub?'B':''}`;
@@ -706,11 +783,14 @@
       if(timeLeft===0) killPlayer();
     }
 
-    updatePlayer(); updateEnemies(); updateItems(); updateProjectiles(); updateEffects(); updateCamera(); updateHUD();
+    updatePlayer(); updateEnemies(); updateItems(); updateProjectiles(); updateEffects(); updateParticles(); updateCamera(); updateHUD();
 
     // render
     ctx.save(); ctx.scale(SCALE,SCALE); clearSky();
+    const shakeX = (Math.random()-0.5) * CAMERA.shake;
+    const shakeY = (Math.random()-0.5) * CAMERA.shake + CAMERA.bob;
     ctx.save(); ctx.translate(-Math.floor(cameraX),0);
+    ctx.translate(Math.floor(shakeX), Math.floor(shakeY));
 
     // tiles
     const cx0=Math.max(0,Math.floor(cameraX/TILE)-1);
@@ -731,6 +811,10 @@
       if(e.type==='coinpop'){ const y=e.y - (30-e.t)*0.8; ctx.fillStyle='#ffd700'; ctx.fillRect(e.x,y,6,6); }
       else if(e.type==='text'){ ctx.fillStyle='#fff'; ctx.fillText(e.s, e.x, e.y - (45-e.t)*0.5); }
     }
+    for(const p of particles){
+      ctx.fillStyle = p.glow ? 'rgba(255,230,160,0.9)' : 'rgba(255,255,255,0.6)';
+      ctx.fillRect(Math.floor(p.x), Math.floor(p.y), 2, 2);
+    }
 
     ctx.restore();
 
@@ -739,7 +823,8 @@
       ctx.save();
       // 전체 약간 어둡게
       ctx.globalCompositeOperation='source-over';
-      ctx.fillStyle=`rgba(0,0,0,${DARK.ambient})`;
+      const flicker = 0.02 * Math.sin(frame/15);
+      ctx.fillStyle=`rgba(0,0,0,${DARK.ambient + flicker})`;
       ctx.fillRect(0,0,VIEW_W,VIEW_H);
 
       // 플레이어 주변 밝게(큰 반경)
@@ -751,6 +836,12 @@
       ctx.globalCompositeOperation='destination-out';
       ctx.fillStyle=rg;
       ctx.beginPath(); ctx.arc(lx, ly, DARK.radius, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    } else {
+      // 낮 하늘의 아련한 헤이즈
+      ctx.save();
+      ctx.fillStyle=`rgba(255,255,255,${SKY.haze})`;
+      ctx.fillRect(0,0,VIEW_W,VIEW_H);
       ctx.restore();
     }
 
